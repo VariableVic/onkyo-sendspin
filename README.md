@@ -1,0 +1,113 @@
+# onkyo-sendspin
+
+Turns an **Onkyo TX-8150** network receiver (2015) into a native [Sendspin](https://www.sendspin-audio.com/) player for
+[Music Assistant](https://www.music-assistant.io/): lossless, in sync with your other Sendspin players, and running on the receiver itself.
+
+> **Unofficial and experimental.** Not made, approved or supported by Onkyo, Sendspin or Music Assistant. It changes how
+> your receiver starts. It works on one TX-8150; nobody has tried it on another one yet. Use it at your own risk.
+
+## What you get
+
+- 44.1 to 192 kHz, 16 or 24 bit, played at the rate of the source. Only the occasional single-sample clock correction touches the audio.
+- Volume and mute in both directions, using the receiver's own volume. The receiver switches on and to NET when music starts.
+- Title, artist and album on the front display, with long titles scrolling.
+- A **Sendspin** entry in the NET menu: Enter starts the music. It takes the place of **Pandora**, which then no longer works.
+- Everything else (AirPlay, Spotify, DLNA, radio) stays as it was.
+
+Longest session measured: 99 minutes in sync with another player, no dropouts, clock 15 ppm off and corrected.
+
+**Status:** the player and shim are the ones running on that receiver. The installer in this repository (settings, `pair`, `uninstall`) is a
+generalised version that has so far only been tested in a sandbox.
+
+## Is my receiver supported?
+
+You need:
+
+- a TX-8150 whose main program, `/opt/onkyo/avr/bin/netapp`, is exactly 3868900 bytes. That is the one in firmware package
+  `ONKRCV0002_..._107` (MD5 `586892176eaa1f8e9f13e78731735abc`). The installer refuses any other;
+- a **root shell on the receiver** (telnet). On the receiver this was made on, that was possible. Whether it is on every TX-8150 is
+  not known, and this project does not open one for you;
+- Music Assistant with Sendspin (tested with 2.11.0).
+
+The TX-8130 looks related, but is untested and will be refused.
+
+## How it stays safe
+
+- No firmware is flashed. Onkyo's programs are not modified: the changes to `netapp` are made in memory, each time it starts.
+- The installer checks its downloads, reads them back from flash, and only then adds one line to the boot sequence.
+- After three starts in a row that go wrong, it switches itself off.
+- A factory reset wipes it.
+
+Never restart `netapp` while music plays: the sound stays corrupted until you unplug the receiver.
+
+## Install
+
+First [build](#build) the files, then serve them from your computer:
+
+```sh
+python3 -m http.server 8098 -d dist
+```
+
+On the receiver, with nothing playing:
+
+```sh
+mkdir -p /tmp/avr && cd /tmp/avr
+wget http://<your computer>:8098/install.sh
+WEB=http://<your computer>:8098 SERVER=<address of Music Assistant> sh install.sh
+```
+
+Optional: `NAME="Living room"`, and `MAC=<the MAC address AirPlay shows>` so that Music Assistant sees one device instead of two.
+
+Unplug the receiver for 10 seconds, plug it in, and pair it once:
+
+```sh
+/etc/init.d/sendspin pair
+```
+
+Start pairing in Music Assistant; the code appears in the shell.
+
+### Update
+
+Pause the music, run the installer again (`WEB=... sh install.sh` is enough, your settings stay), then:
+
+```sh
+/etc/init.d/sendspin reload
+```
+
+The menu does not react until `netapp` has started again.
+
+### Commands
+
+| `/etc/init.d/sendspin ...` | |
+|---|---|
+| `status` | is it running, and the last log lines |
+| `pair` | pair with Music Assistant |
+| `restart` | restart the player only |
+| `reload` | restart `netapp` too, for a new version |
+| `off` / `on` | from the next power cycle on |
+| `uninstall` | remove everything; done after a power cycle |
+
+`sendspin.json` in `/var/opt/onkyo/avr/spotify/sendspin` holds your keys. Do not share it.
+
+## Build
+
+On macOS or Linux, with `git`, `cmake`, `ninja`, [`zig`](https://ziglang.org/) 0.17 and an `arm-linux-gnueabi` g++:
+
+```sh
+player/build.sh                 # dist/sendspin-onkyo
+shim/build.sh <onkyo-lib>       # dist/avrshim.so
+install/make.sh                 # dist/install.sh
+```
+
+`<onkyo-lib>` is a copy of the `/lib` folder of **your own receiver**. The shim links against those libraries. They belong
+to Onkyo and others, so they are not in this repository; please do not add them.
+
+## More
+
+- [How it works](docs/how-it-works.md), including what was learned about the receiver
+- [Tests](docs/testing.md)
+
+## License
+
+[Apache 2.0](LICENSE). The player contains sendspin-cpp and other libraries, see [NOTICE](NOTICE). Onkyo, Pandora and other names belong
+to their owners.

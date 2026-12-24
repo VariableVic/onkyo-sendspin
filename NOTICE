@@ -1,0 +1,14 @@
+onkyo-sendspin
+Copyright 2026 the onkyo-sendspin authors
+
+The built player (sendspin-onkyo) contains these libraries. Anyone who distributes it must include their license texts;
+player/build.sh downloads them with the sources.
+
+  sendspin-cpp    Apache License 2.0
+  micro-flac      Apache License 2.0
+  ArduinoJson     MIT License
+  IXWebSocket     BSD 3-Clause License
+  noise-c         MIT License
+  musl libc, and LLVM libc++ and compiler-rt (through zig)    MIT License; Apache License 2.0 with LLVM Exceptions
+
+This repository contains no files of Onkyo.

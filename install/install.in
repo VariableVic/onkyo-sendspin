@@ -1,0 +1,43 @@
+#!/bin/sh
+# On the receiver: permanent install of the Sendspin player. Adds files only; active from the next power cycle on.
+# usage: WEB=http://<computer>:8098 SERVER=<address of Music Assistant> [MAC=<the one AirPlay shows>] [NAME=...] sh install.sh
+# Writes: /var/opt/onkyo/avr/spotify/sendspin/, /etc/init.d/sendspin and the link /etc/rc.d/rcS.d/S06sendspin.
+P=/var/opt/onkyo/avr/spotify
+F=$P/sendspin
+T=/tmp/avr/new
+fail() { echo "STOPPED: $*"; rm -rf $T; exit 1; }
+grep -q " $P " /proc/mounts || fail "$P is not mounted, nothing changed"
+[ -n "$WEB" ] || fail "say where to download from: WEB=http://<computer>:8098, nothing changed"
+[ -n "$SERVER" ] || [ -f $F/config ] || fail "say where Music Assistant is: SERVER=<address>, nothing changed"
+case "$SERVER" in ""|ws://*|wss://*) ;; *) SERVER=ws://$SERVER:8927/sendspin ;; esac
+case "$SERVER$MAC$NAME" in *[\"\$\`\\\\]*) fail "odd characters in SERVER, MAC or NAME, nothing changed" ;; esac
+# the display part is made for exactly this netapp
+app=/opt/onkyo/avr/bin/netapp; grep -q " /tmp/avr/netapp " /proc/mounts && app=/tmp/avr/netapp
+[ "`wc -c < $app`" -eq 3868900 ] || [ -n "$FORCE" ] || fail "this firmware is not known (netapp has another size), nothing changed"
+if [ -e /etc/init.d/sendspin ] && ! grep -q '^# sendspin ' /etc/init.d/sendspin; then fail "/etc/init.d/sendspin is not ours, nothing changed"; fi
+mkdir -p $T && cd $T || exit 1
+cat > sums <<'S'
+@SUMS@
+S
+for f in avrshim.so sendspin-onkyo sendspin.init; do wget -O $f $WEB/$f 2>/dev/null || fail "download of $f failed, nothing changed"; done
+md5sum -c sums || fail "download damaged, nothing changed"
+free=`df -k $P | tail -n 1 | awk '{print $(NF-2)}'`
+[ "$free" -gt 1500 ] || fail "only $free KB free on $P, nothing changed"
+
+mkdir -p $F || fail "cannot write to $P"
+for f in avrshim.so sendspin-onkyo; do cp $f $F/$f.new && chmod 755 $F/$f.new && mv $F/$f.new $F/$f || fail "writing $f failed; boot is unchanged"; done
+if [ -n "$SERVER" ]; then printf 'SERVER="%s"\nMAC="%s"\nNAME="%s"\n' "$SERVER" "$MAC" "${NAME:-Onkyo TX-8150}" > $F/config.new && mv $F/config.new $F/config || fail "writing the settings failed; boot is unchanged"; fi
+cp sendspin.init /etc/init.d/sendspin.new && chmod 755 /etc/init.d/sendspin.new || fail "writing the start script failed; boot is unchanged"
+sync
+# read back from flash before boot gets to know about it
+echo 3 > /proc/sys/vm/drop_caches 2>/dev/null
+for f in avrshim.so sendspin-onkyo; do cmp $f $F/$f || fail "$f differs on flash; boot is unchanged"; done
+cmp sendspin.init /etc/init.d/sendspin.new || fail "start script differs on flash; boot is unchanged"
+sh -n /etc/init.d/sendspin.new || fail "start script does not parse; boot is unchanged"
+mv /etc/init.d/sendspin.new /etc/init.d/sendspin
+rm -f $F/tries $F/off
+[ -L /etc/rc.d/rcS.d/S06sendspin ] || ln -s ../../init.d/sendspin /etc/rc.d/rcS.d/S06sendspin
+sync; cd /; rm -rf $T
+ls -l $F /etc/init.d/sendspin /etc/rc.d/rcS.d; df -k $P /
+echo "INSTALLED. Active after a power cycle (plug out, 10 s, plug in)."
+[ -f $F/sendspin.json ] || echo "Then pair it once: /etc/init.d/sendspin pair"

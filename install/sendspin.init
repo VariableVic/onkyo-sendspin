@@ -1,0 +1,129 @@
+#!/bin/sh
+#
+# sendspin   Sendspin player for Music Assistant (see docs/how-it-works.md).
+#            Wired in via /etc/rc.d/rcS.d/S06sendspin (before init starts netapp).
+#
+# /opt, inittab and the boot loader stay as Onkyo made them: this only bind-mounts a wrapper over netapp in RAM.
+# Ways back: "sendspin off", "sendspin uninstall", or a factory reset (wipes $F).
+# It also switches itself off after 3 starts in a row that did not last two minutes ("sendspin on" resets that).
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+APP=/opt/onkyo/avr/bin/netapp
+F=/var/opt/onkyo/avr/spotify/sendspin
+D=/tmp/avr
+SOCK=/tmp/avrpcm.sock
+BB=/bin/busybox
+SERVER=; MAC=; NAME="Onkyo TX-8150"
+[ -f $F/config ] && . $F/config # written by the installer
+LOG=$D/player.log
+
+say() { echo "sendspin: $*"; echo "sendspin: $*" >> $LOG; }
+
+start()
+{
+    [ -f $F/avrshim.so ] && [ -x $F/sendspin-onkyo ] && [ -f $APP ] || return 0
+    grep -q ' /tmp ' /proc/mounts || return 0
+    mkdir -p $D
+    [ -f $F/off ] && { say "switched off"; return 0; }
+    [ -n "$SERVER" ] || { say "no SERVER in $F/config"; return 0; }
+    grep -q " $APP " /proc/mounts && { say "already active"; return 0; }
+    n=`cat $F/tries 2>/dev/null`
+    case "$n" in [0-9]) ;; *) n=0 ;; esac
+    [ $n -ge 3 ] && { say "3 failed starts, not trying again (sendspin on)"; return 0; }
+    echo $((n+1)) > $F/tries; sync
+
+    cat > $D/wrapper <<EOF
+#!/bin/sh
+# netapp with avrshim.so, or plain when that does not load or netapp keeps restarting
+S=$F/avrshim.so
+read up rest < /proc/uptime; up=\${up%%.*}
+last=0; n=0; [ -f $D/starts ] && read last n < $D/starts
+if [ \$((up-last)) -lt 60 ]; then n=\$((n+1)); else n=1; fi
+echo \$up \$n > $D/starts
+if [ \$n -le 3 ] && LD_PRELOAD=\$S $BB echo "avrshim: library loads"; then LD_PRELOAD=\$S; export LD_PRELOAD; else echo "avrshim: left out"; fi
+exec $D/netapp "\$@"
+EOF
+    chmod 755 $D/wrapper
+    : > $D/netapp
+    mount -o bind $APP $D/netapp || { say "mount failed"; return 0; }
+    mount -o bind $D/wrapper $APP || { umount $D/netapp; say "mount failed"; return 0; }
+    # the player answers to Pandora's entry in the NET menu, so give it our name; without this the menu just says Pandora
+    for l in /opt/onkyo/avr/etc/pfsInfo/netapp_mongon_???.properties; do
+        t=$D/${l##*/}
+        sed 's/^CMN_LIST_TEXT_PANDORA=.*/CMN_LIST_TEXT_PANDORA=Sendspin/' $l > $t && [ `wc -l < $t` = `wc -l < $l` ] && mount -o bind $t $l
+    done
+    ( trap '' HUP; "$0" run ) </dev/null >/dev/null 2>&1 &
+}
+
+player() { $F/sendspin-onkyo ${MAC:+-a $MAC} -n "$NAME" -d $F -u $SERVER "$@"; }
+
+# the first time: Music Assistant asks for the code this shows
+pair()
+{
+    [ -S $SOCK ] || { echo "not active yet: power cycle first"; return 1; }
+    : > $D/hold; killall sendspin-onkyo 2>/dev/null; sleep 1
+    echo "Pair \"$NAME\" in Music Assistant; the code appears here. Ctrl-C when it says paired."
+    trap : INT; player -p; trap - INT
+    rm -f $D/hold
+}
+
+uninstall()
+{
+    [ -f $D/run.pid ] && kill `cat $D/run.pid`; killall sendspin-onkyo 2>/dev/null
+    rm -rf $F; rm -f /etc/rc.d/rcS.d/S06sendspin /etc/init.d/sendspin; sync
+    echo "removed; the receiver is back to normal after a power cycle"
+}
+
+# keeps the player going; also decides that this start was a good one
+run()
+{
+    echo $$ > $D/run.pid
+    ( sleep 120; a=`pidof netapp`; sleep 30; b=`pidof netapp`
+      [ -S $SOCK ] && [ -n "$a" ] && [ "$a" = "$b" ] && { echo 0 > $F/tries; sync; } ) &
+    ( while sleep 300; do [ `wc -c < $LOG` -gt 200000 ] && { tail -n 50 $LOG > $D/log.old; : > $LOG; }; done ) &
+    short=0
+    while :; do
+        while [ ! -S $SOCK ] || [ -f $D/hold ]; do sleep 2; done
+        read t0 rest < /proc/uptime
+        player >> $LOG 2>&1
+        read t1 rest < /proc/uptime
+        if [ $((${t1%%.*}-${t0%%.*})) -lt 30 ]; then short=$((short+1)); else short=0; fi
+        if [ $short -ge 5 ]; then sleep 300; else sleep 3; fi
+    done
+}
+
+# restarts netapp, for a new avrshim.so. Never while something plays: the DSP then stays corrupt until a power cycle.
+reload()
+{
+    [ -f $D/run.pid ] || { echo "not active"; return 1; }
+    : > $D/hold; killall sendspin-onkyo 2>/dev/null; sleep 4
+    if grep -q RUNNING /proc/asound/card0/pcm0p/sub0/status 2>/dev/null; then rm -f $D/hold; echo "something is still playing: nothing restarted"; return 1; fi
+    old=`pidof netapp`
+    rm -f $SOCK; killall netapp
+    # it does not always stop when asked ; nothing plays, so then the hard way
+    i=0; while [ -n "$old" ] && [ -d /proc/${old%% *} ] && [ $i -lt 10 ]; do sleep 1; i=$((i+1)); done
+    [ -n "$old" ] && [ -d /proc/${old%% *} ] && { echo "netapp does not stop, forcing it"; kill -9 $old; }
+    i=0; while [ ! -S $SOCK ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+    rm -f $D/hold
+    [ -S $SOCK ] && echo "netapp restarted" || echo "netapp or avrshim did not come back: power cycle"
+}
+
+case "$1" in
+    start) start ;;
+    reload) reload ;;
+    run)   run ;;
+    pair)  pair ;;
+    uninstall) uninstall ;;
+    stop)  [ -f $D/run.pid ] && kill `cat $D/run.pid`; killall sendspin-onkyo ;;   # netapp keeps the wrapper until a reboot
+    off)   : > $F/off; sync; echo "off from the next power cycle on" ;;
+    on)    rm -f $F/off $F/tries; sync; echo "on from the next power cycle on" ;;
+    restart) killall sendspin-onkyo; echo "restarted" ;;
+    status)
+        grep -q " $APP " /proc/mounts && echo "netapp: through the wrapper" || echo "netapp: plain"
+        [ -S $SOCK ] && echo "avrshim: listening" || echo "avrshim: not there"
+        [ -f $D/display.log ] && tail -n 12 $D/display.log | sed 's/^/display: /'
+        echo "player: `pidof sendspin-onkyo || echo not running`"
+        echo "unproven starts: `cat $F/tries 2>/dev/null`"; [ -f $F/off ] && echo "switched off"
+        tail -n 12 $LOG ;;
+    *) echo "Usage: sendspin {pair|status|start|stop|restart|reload|on|off|uninstall}" >&2 ;;
+esac

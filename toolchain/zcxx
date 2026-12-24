@@ -1,0 +1,2 @@
+#!/bin/sh
+exec zig c++ -target arm-linux-musleabi -mcpu=arm926ej_s -mfloat-abi=soft "$@"

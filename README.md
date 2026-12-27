@@ -23,13 +23,29 @@ generalised version that has so far only been tested in a sandbox.
 
 You need:
 
-- a TX-8150 whose main program, `/opt/onkyo/avr/bin/netapp`, is exactly 3868900 bytes. That is the one in firmware package
+- a TX-8150 (or, at your own risk, one of the [related models](#related-models)) whose main program, `/opt/onkyo/avr/bin/netapp`, is exactly 3868900 bytes. That is the one in firmware package
   `ONKRCV0002_..._107` (MD5 `586892176eaa1f8e9f13e78731735abc`). The installer refuses any other;
 - a **root shell on the receiver** (telnet). On the receiver this was made on, that was possible. Whether it is on every TX-8150 is
   not known, and this project does not open one for you;
 - Music Assistant with Sendspin (tested with 2.11.0).
 
-The TX-8130 looks related, but is untested and will be refused.
+### Related models
+
+These share the TX-8150's firmware package, `ONKRCV0002`, and are all named in its audio program. They are **likely candidates, but
+untested**:
+
+| Model | Same package seen for |
+|---|---|
+| Onkyo TX-8130 | 1.07, the version this project needs |
+| Onkyo TX-8140 | 1.03; its latest firmware number (1050-4000-0000) also matches the TX-8150's |
+| Onkyo TX-8160 | 1.03; its latest firmware number (1050-4000-0000) also matches the TX-8150's |
+| Integra DTM-40.7 | 1.05 |
+
+They very likely have the same kind of processor (TI DA830 / OMAP-L137), but that has not been checked on the hardware. The display and
+the NET menu may behave differently. The installer checks the size of `netapp`, not the model, so it **will not stop you** on these
+receivers if they run the same firmware.
+
+If you try one, please report the model, the firmware version and what happened. Never share `sendspin.json`: it holds the player's keys.
 
 ## How it stays safe
 

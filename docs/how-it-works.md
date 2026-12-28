@@ -6,7 +6,8 @@ Music Assistant --Sendspin--> sendspin-onkyo --/tmp/avrpcm.sock--> avrshim.so in
                                     +---------eISCP on 127.0.0.1:60128--> volume, power, input, menu
 ```
 
-- **`player/`, `sendspin-onkyo`**: a static program around the unmodified [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp).
+- **`player/`, `sendspin-onkyo`**: a static program around [sendspin-cpp](https://github.com/Sendspin/sendspin-cpp), with one small patch
+  (`free-running.patch`, see [Playing alone](#playing-alone)).
 - **`shim/`, `avrshim.so`**: a library loaded into Onkyo's main program `netapp` with `LD_PRELOAD`.
 - **`install/`**: a start script that puts a wrapper over `netapp` with a bind mount before `init` starts it.
 
@@ -23,6 +24,15 @@ uses. If an Onkyo source is playing, it answers "busy"; if one takes over, it le
 
 For synchronisation the player must know when each block is heard. The DSP takes blocks in bursts and holds about 123 KB: 350 ms at 44.1 kHz,
 160 ms at 96 kHz. `DspClock` counts frames, measures how much the DSP holds, and follows its clock slowly.
+
+### Playing alone
+
+sendspin-cpp keeps the player on the server's timeline by adding or dropping frames. With the patch and `free_running` on, it moves the timeline
+instead: each block's small error is added to `timeline_shift_us`, and the samples go out as they came. The shift goes back to 0 at a hard sync, a
+seek, a new stream, a change of the output delay, or when `free_running` goes off; what had built up is then corrected as usual.
+
+`main.cpp` turns it on while the group has the player's own name (`on_group_state`), unless it was started with `-s`. The protocol gives a player
+the name of its group but not the members.
 
 The CPU has no atomic instructions that newer compilers expect; `toolchain/kuser_atomics.c` supplies them through the kernel's helper.
 

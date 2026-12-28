@@ -8,16 +8,38 @@ Turns an **Onkyo TX-8150** network receiver (2015) into a native [Sendspin](http
 
 ## What you get
 
-- 44.1 to 192 kHz, 16 or 24 bit, played at the rate of the source. Only the occasional single-sample clock correction touches the audio.
+- 44.1 to 192 kHz, 16 or 24 bit, played at the rate of the source.
+- Playing alone, the player leaves every sample as Music Assistant sent it. In a group it adds or drops a single sample now and then to
+  stay in sync. See [Alone or in a group](#alone-or-in-a-group).
 - Volume and mute in both directions, using the receiver's own volume. The receiver switches on and to NET when music starts.
 - Title, artist and album on the front display, with long titles scrolling.
 - A **Sendspin** entry in the NET menu: Enter starts the music. It takes the place of **Pandora**, which then no longer works.
 - Everything else (AirPlay, Spotify, DLNA, radio) stays as it was.
 
-Longest session measured: 99 minutes in sync with another player, no dropouts, clock 15 ppm off and corrected.
+**Spotify:** Onkyo [has announced](https://onkyo.com/press/spotify-connect-service-discontinuation-for-select-onkyo-products) that the built-in
+Spotify Connect of the TX-8150 (and the TX-8130, TX-8140 and TX-8160) stops on December 31, 2026. Spotify through Music Assistant does not
+use that part of the receiver.
+
+Longest session measured in sync with another player: 99 minutes, no dropouts, clock 15 ppm off and corrected. In about 14 hours of logged
+playing there was one short dropout, cause unknown.
 
 **Status:** the player and shim are the ones running on that receiver. The installer in this repository (settings, `pair`, `uninstall`) is a
 generalised version that has so far only been tested in a sandbox.
+
+## Alone or in a group
+
+The receiver's clock runs slightly slower or faster than Music Assistant's (15 ppm on the one measured, about 1 ms per minute).
+
+- **Alone**, nobody hears that, so the player follows its own clock and changes no samples.
+- **In a group** it corrects, so that all speakers stay together.
+
+Sendspin does not tell a player who else is in its group, so it goes by the group's name: its own name means alone. **If you add a speaker to
+the Onkyo's own group while it plays, it does not notice** and slowly drifts away from that speaker. Stopping and starting the music puts it
+right again, for a while. If you often play in a group, install with `TIGHT=1`: it then always corrects.
+
+Music Assistant can change the audio itself before it is sent, for example with volume normalisation or an equalizer.
+
+Tested with 44.1 kHz; the part without corrections has not been tested at 96 or 192 kHz.
 
 ## Is my receiver supported?
 
@@ -73,6 +95,7 @@ WEB=http://<your computer>:8098 SERVER=<address of Music Assistant> sh install.s
 ```
 
 Optional: `NAME="Living room"`, and `MAC=<the MAC address AirPlay shows>` so that Music Assistant sees one device instead of two.
+`TIGHT=1` keeps it in tight sync when it plays alone too, see [above](#alone-or-in-a-group).
 
 Unplug the receiver for 10 seconds, plug it in, and pair it once:
 

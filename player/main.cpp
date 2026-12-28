@@ -30,6 +30,7 @@
 #include <unistd.h>
 #include <ctime>
 #include <vector>
+namespace sendspin { extern std::atomic<bool> free_running; } // from free-running.patch
 using namespace sendspin;
 
 static std::atomic<bool> running{true};
@@ -344,20 +345,21 @@ static std::string safe(std::string_view s) { std::string r(s); for (char &c : r
 int main(int argc, char **argv)
 {
 	std::string mac, url, dir = "/tmp/avr", name = "Onkyo TX-8150";
-	bool pair = false;
+	bool pair = false, strict = false;
 	int max = 80;
 	LogLevel level = LogLevel::WARN;
-	for (int o; (o = getopt(argc, argv, "u:d:n:m:a:pv")) != -1;)
+	for (int o; (o = getopt(argc, argv, "u:d:n:m:a:psv")) != -1;)
 		if (o == 'u') url = optarg;
 		else if (o == 'd') dir = optarg;
 		else if (o == 'n') name = optarg;
 		else if (o == 'm') max = std::clamp(atoi(optarg), 1, 100);
 		else if (o == 'a') mac = optarg;
 		else if (o == 'p') pair = true;
+		else if (o == 's') strict = true;
 		else if (o == 'v') level = LogLevel::DEBUG;
 		else url.clear(), optind = argc;
 	if (url.empty()) {
-		fprintf(stderr, "usage: %s -u ws://<Music Assistant>:8927/sendspin [-p accept pairing] [-d state dir] [-n name] [-m receiver volume at 100%%, default 80] [-a MAC address to report] [-v]\n", argv[0]);
+		fprintf(stderr, "usage: %s -u ws://<Music Assistant>:8927/sendspin [-p accept pairing] [-s correct for clock drift when playing alone too] [-d state dir] [-n name] [-m receiver volume at 100%%, default 80] [-a MAC address to report] [-v]\n", argv[0]);
 		return 2;
 	}
 	std::signal(SIGINT, [](int) { running = false; });
@@ -420,14 +422,22 @@ int main(int argc, char **argv)
 		fprintf(stderr, "chosen in the NET menu, %s\n", ok ? "asked the server to play" : "but the server takes no play command now");
 	};
 	struct Events : SendspinClientListener {
-		SendspinClient &c; bool pair;
-		Events(SendspinClient &x, bool p) : c(x), pair(p) {}
+		SendspinClient &c; bool pair, strict; std::string own;
+		Events(SendspinClient &x, bool p, bool s, std::string n) : c(x), pair(p), strict(s), own(std::move(n)) {}
+		// The server does not say who else is in the group. But it is named after its first member, or by the server,
+		// so another name than ours means company.
+		void on_group_state(const GroupState &g) override {
+			if (!g.group_name) return;
+			bool alone = !strict && !own.empty() && *g.group_name == std::string_view(own).substr(0, 64);
+			if (alone != free_running) fprintf(stderr, "group \"%s\": %s\n", safe(*g.group_name).c_str(), alone ? "playing alone, samples stay as they are" : "in sync with the group");
+			free_running = alone;
+		}
 		std::atomic<bool> window{false};
 		void on_paired(std::string_view) override { fprintf(stderr, "paired\n"); }
 		void on_pairing_aborted(std::string_view, SendspinPairAbortReason r) override { fprintf(stderr, "pairing failed (%d)\n", (int)r); }
 		void on_pairing_code(std::string_view code, SendspinPairingCodeFormat) override { fprintf(stderr, "\npairing code: %s\n\n", safe(code).c_str()); }
 		void on_open_pairing_window() override { if (pair) window = true; else fprintf(stderr, "pairing asked for; start with -p to accept it\n"); }
-	} events(client, pair);
+	} events(client, pair, strict, name);
 	struct Net : SendspinNetworkProvider { bool is_network_ready() override { return true; } } net;
 	player.set_listener(&play);
 	client.set_listener(&events);

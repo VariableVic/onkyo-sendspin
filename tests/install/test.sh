@@ -17,6 +17,7 @@ out=$(IN "WEB=http://127.0.0.1:18098 SERVER='x\$(id)' sh /bin/install.sh" 2>&1);
 truncate -s 3868901 $R/opt/onkyo/avr/bin/netapp; out=$(IN "$I" 2>&1); ok "unknown firmware: refuses" '[[ $out == *"not known"* ]] && none'; truncate -s 3868900 $R/opt/onkyo/avr/bin/netapp
 echo x >> $W/avrshim.so; out=$(IN "$I" 2>&1); ok "damaged download: refuses, writes nothing" '[[ $out == *damaged* && ! -e $F && ! -e $R/etc/rc.d/rcS.d/S06sendspin ]]'
 cp $W/orig.so $W/avrshim.so
+IN "TIGHT=yes $I" >/dev/null 2>&1; ok "TIGHT=1 starts the player with -s" 'grep -q "^TIGHT=.1.$" $F/config && [[ $(TIGHT=1; MAC=; NAME=n; F=echo; SERVER=x; eval "$(grep "^player()" /tmp/sst/www/sendspin.init | sed "s,\$F/sendspin-onkyo,echo,")"; player) == "-s -n n"* ]]'
 out=$(IN "$I" 2>&1); ok "installs" 'grep -q SERVER=.ws://10.0.0.2:8927/sendspin. $F/config && grep -q "NAME=.My Onkyo." $F/config && [[ $out == *"sendspin pair"* && $out == *INSTALLED* && -L $R/etc/rc.d/rcS.d/S06sendspin ]]' ; [[ $out == *INSTALLED* ]] || echo "$out"
 echo KEY1 > $F/sendspin.json; out=$(IN 'WEB=http://127.0.0.1:18098 sh /bin/install.sh' 2>&1 ); ok "update keeps key and settings" '[[ $out == *INSTALLED* && $(cat $F/sendspin.json) == KEY1 ]] && grep -q "My Onkyo" $F/config'
 # stand-ins: a library that loads, a player that logs

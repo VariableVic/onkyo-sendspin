@@ -4,7 +4,7 @@ set -e; cd "$(dirname "$0")/.."; ROOT=$PWD; T=$ROOT/toolchain; S=$ROOT/build/sen
 REV=b919bd4453e412822a684ea9dadd7f11a7eb1244
 mkdir -p build dist
 [ -d $S ] || git clone -q https://github.com/Sendspin/sendspin-cpp $S
-git -C $S checkout -q $REV
+git -C $S checkout -q -f $REV; git -C $S apply $ROOT/player/free-running.patch
 $T/zcc -O2 -fno-builtin -c $T/kuser_atomics.c -o build/kuser_atomics.o
 cmake -G Ninja -S $S -B $B -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=armv5te -DCMAKE_C_COMPILER=$T/zcc -DCMAKE_CXX_COMPILER=$T/zcxx \
   -DCMAKE_AR=$T/zar -DCMAKE_RANLIB=$T/zranlib -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=MinSizeRel -DBUILD_EXAMPLES=OFF \

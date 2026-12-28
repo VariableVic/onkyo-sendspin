@@ -1,0 +1,97 @@
+diff --git a/src/sync_task.cpp b/src/sync_task.cpp
+index 8059ec4..7bc433f 100644
+--- a/src/sync_task.cpp
++++ b/src/sync_task.cpp
+@@ -53,6 +53,8 @@ static constexpr int32_t FADE_ONE = 1 << FADE_WEIGHT_BITS;
+ 
+ static constexpr size_t SYNC_TASK_STACK_SIZE = 6192;  // Bounded in tools/stack_usage/README.md
+ 
++std::atomic<bool> free_running{false};
++
+ /// @brief Wait time (ms) between retries when time sync is not yet available
+ static constexpr uint32_t WAIT_FOR_TIME_SYNC_MS = 15U;
+ 
+@@ -473,6 +475,8 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
+             sync_context.sync_lost = true;
+             SS_LOGW(TAG, "Lost sync (%" PRId64 "us off)", raw_error);
+         }
++        // There is a jump anyway, so go back to the server's timeline with it, from the next chunk on
++        sync_context.timeline_shift_us = 0;
+         sync_context.correction.hold();
+         sync_context.undisturbed_us = 0;
+     }
+@@ -536,6 +540,16 @@ SyncTaskState SyncTask::handle_synchronize_audio(SyncContext& sync_context) {
+             SS_LOGI(TAG, "Regained sync");
+         }
+ 
++        if (free_running) {
++            sync_context.timeline_shift_us -= raw_error;
++            sync_context.chunk_client_timestamp -= raw_error;  // For the rest of this chunk
++            sync_context.correction.reset();
++            const AudioStreamInfo& info = sync_context.current_stream_info;
++            sync_context.undisturbed_us += info.frames_to_microseconds(
++                info.bytes_to_frames(sync_context.decode_buffer.available()));
++            sync_context.release_chunk = true;
++            return SyncTaskState::TRANSFER_AUDIO;
++        }
+         sync_context.correction.judge(
+             raw_error,
+             sync_context.sink_clock.drift_ppm() + this->player_impl_->client->server_drift_ppm(),
+@@ -799,8 +813,16 @@ DecodeResult SyncTask::decode_chunk(SyncContext& sync_context) {
+         if (output_delay_ms != sync_context.output_delay_ms) {
+             sync_context.output_delay_ms = output_delay_ms;
+             sync_context.undisturbed_us = 0;
++            // Free running would take a small change for drift and move along with it. As this is a jump
++            // anyway, go back to the server's timeline in the same one.
++            sync_context.timeline_shift_us = 0;
++            sync_context.hard_syncing = sync_context.hard_syncing || free_running;
++        }
++        if (!free_running) {
++            sync_context.timeline_shift_us = 0;  // What had built up is now an error to correct
+         }
+-        int64_t client_timestamp = this->player_impl_->client->get_client_time(
++        int64_t client_timestamp = sync_context.timeline_shift_us +
++                                   this->player_impl_->client->get_client_time(
+                                        server_timestamp(sync_context.encoded_item)) -
+                                    static_cast<int64_t>(output_delay_ms) * US_PER_MS -
+                                    this->player_impl_->config.fixed_delay_us;
+@@ -988,6 +1010,7 @@ void SyncTask::apply_stream_clear(SyncContext& sync_context) {
+     // so a pre-seek loss of sync still logs its recovery once we re-align.
+     sync_context.aligning = true;
+     sync_context.undisturbed_us = 0;
++    sync_context.timeline_shift_us = 0;
+     this->event_flags_.clear(EventGroupBits::COMMAND_STREAM_CLEAR);
+ }
+ 
+@@ -1073,6 +1096,7 @@ void SyncTask::reset_context(SyncContext& sync_context) {
+     sync_context.sink_clock.restart(0);
+     sync_context.correction.reset();
+     sync_context.undisturbed_us = 0;
++    sync_context.timeline_shift_us = 0;
+     sync_context.last_chunk_duration_us = 0;
+     sync_context.queued_audio.clear();
+     sync_context.current_stream_info = AudioStreamInfo{};
+diff --git a/src/sync_task.h b/src/sync_task.h
+index 75ed56c..b70268e 100644
+--- a/src/sync_task.h
++++ b/src/sync_task.h
+@@ -105,6 +105,10 @@ enum class DecodeResult : uint8_t {
+ static constexpr size_t DECODE_BUFFER_CAPACITY =
+     DECODE_BUFFER_BYTES + static_cast<size_t>(MAX_AUDIO_CHANNELS) * sizeof(int32_t);
+ 
++/// onkyo-sendspin: when playing alone, move the timeline along with the sink's clock instead of adding and
++/// dropping frames, so the samples stay as they are.
++extern std::atomic<bool> free_running;
++
+ /// @brief Working state shared across the sync task's inner decode/sync/transfer loop
+ struct SyncContext {
+     // Struct fields
+@@ -146,6 +150,8 @@ struct SyncContext {
+     /// chunk skipped or failing to decode, a hard sync, or a change of the output delay or of the
+     /// sink's latency. Picks the hard sync threshold.
+     int64_t undisturbed_us{0};
++    /// onkyo-sendspin, free running: how far the timeline has moved along with the sink's clock
++    int64_t timeline_shift_us{0};
+ 
+     // size_t fields
+     size_t bytes_per_frame{0};

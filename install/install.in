@@ -1,6 +1,6 @@
 #!/bin/sh
 # On the receiver: permanent install of the Sendspin player. Adds files only; active from the next power cycle on.
-# usage: WEB=http://<computer>:8098 SERVER=<address of Music Assistant> [MAC=<the one AirPlay shows>] [NAME=...] sh install.sh
+# usage: WEB=http://<computer>:8098 SERVER=<address of Music Assistant> [MAC=<the one AirPlay shows>] [NAME=...] [TIGHT=1] sh install.sh
 # Writes: /var/opt/onkyo/avr/spotify/sendspin/, /etc/init.d/sendspin and the link /etc/rc.d/rcS.d/S06sendspin.
 P=/var/opt/onkyo/avr/spotify
 F=$P/sendspin
@@ -26,7 +26,7 @@ free=`df -k $P | tail -n 1 | awk '{print $(NF-2)}'`
 
 mkdir -p $F || fail "cannot write to $P"
 for f in avrshim.so sendspin-onkyo; do cp $f $F/$f.new && chmod 755 $F/$f.new && mv $F/$f.new $F/$f || fail "writing $f failed; boot is unchanged"; done
-if [ -n "$SERVER" ]; then printf 'SERVER="%s"\nMAC="%s"\nNAME="%s"\n' "$SERVER" "$MAC" "${NAME:-Onkyo TX-8150}" > $F/config.new && mv $F/config.new $F/config || fail "writing the settings failed; boot is unchanged"; fi
+if [ -n "$SERVER" ]; then printf 'SERVER="%s"\nMAC="%s"\nNAME="%s"\nTIGHT="%s"\n' "$SERVER" "$MAC" "${NAME:-Onkyo TX-8150}" "${TIGHT:+1}" > $F/config.new && mv $F/config.new $F/config || fail "writing the settings failed; boot is unchanged"; fi
 cp sendspin.init /etc/init.d/sendspin.new && chmod 755 /etc/init.d/sendspin.new || fail "writing the start script failed; boot is unchanged"
 sync
 # read back from flash before boot gets to know about it

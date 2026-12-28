@@ -27,6 +27,8 @@ while [ $# -gt 0 ]; do case $1 in
 		python3 tests/display/fltest.py "$2" "$D/netapp"; chmod +x "$D/netapp"; SRC=$PWD/tests/display/fltest.cpp OUT=$D/fltest.so shim/build.sh "$U"; shift
 		tar cf - -C "$B" fltest | ssh $H 'rm -rf /tmp/fltest; tar xf - -C /tmp 2>/dev/null; cd /tmp/fltest; timeout -s KILL 30 unshare -rn sh -c "ip link set lo up; exec \"\$@\"" x '$QEMU' -cpu arm926 -L root -E LD_LIBRARY_PATH=/lib -E LD_PRELOAD=$PWD/fltest.so ./netapp >out 2>&1
 			tr -d "\0" <out | grep -aE "^(PASS|FAIL)|resolve"; rm -rf /tmp/fltest /tmp/avrmeta.sock /tmp/avrpcm.sock; rm -f /tmp/avr/display.log; rmdir /tmp/avr 2>/dev/null' || true ;;
-	e2e) # "first difference" is expected here: the clock of the pretended DSP is 100 ppm off, so the player corrects
-		pkg; mkdir -p "$B/e2e"; QEMU=$QEMU ${PY:-python3} tests/e2e/e2e.py 100 "$B/e2e" 44100:9 2>&1 | grep -E "^PASS|FAIL|ran dry" || true ;;
+	e2e) # alone with a normal and a very large clock error, joining a group, with -s, and a changed output delay
+		pkg; mkdir -p "$B/e2e"; export QEMU
+		e2e() { ${PY:-python3} tests/e2e/e2e.py $1 "$B/e2e" 44100:$2 $3 2>&1 | grep -E "^PASS|FAIL|ran dry|group|Lost sync|Error" || true; }
+		export EXPECT GROUP DELAY; EXPECT=exact e2e 15 9; EXPECT=exact e2e 900 20; EXPECT=group GROUP=9 e2e 500 16; EXPECT=corrected e2e 100 9 -s; EXPECT=delay DELAY=5 e2e 15 9 ;;
 esac; shift; done

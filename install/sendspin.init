@@ -13,7 +13,7 @@ F=/var/opt/onkyo/avr/spotify/sendspin
 D=/tmp/avr
 SOCK=/tmp/avrpcm.sock
 BB=/bin/busybox
-SERVER=; MAC=; NAME="Onkyo TX-8150"
+SERVER=; MAC=; NAME="Onkyo TX-8150"; TIGHT=
 [ -f $F/config ] && . $F/config # written by the installer
 LOG=$D/player.log
 
@@ -55,7 +55,7 @@ EOF
     ( trap '' HUP; "$0" run ) </dev/null >/dev/null 2>&1 &
 }
 
-player() { $F/sendspin-onkyo ${MAC:+-a $MAC} -n "$NAME" -d $F -u $SERVER "$@"; }
+player() { $F/sendspin-onkyo ${MAC:+-a $MAC} ${TIGHT:+-s} -n "$NAME" -d $F -u $SERVER "$@"; }
 
 # the first time: Music Assistant asks for the code this shows
 pair()

@@ -1,5 +1,8 @@
 """End to end: aiosendspin server (as in Music Assistant) on this computer -> encrypted -> sendspin-onkyo and avrshim,
-both ARM in qemu on $TEST_HOST -> fake sound library whose clock is FAKE_PPM off. Compares every sample."""
+both ARM in qemu on $TEST_HOST -> fake sound library whose clock is FAKE_PPM off. Compares every sample.
+GROUP=<second>: from then on the group has another name, as if we joined it. EXPECT: exact (every sample the same),
+group (so until then, in sync after it), corrected (samples changed), delay (3 ms
+more output delay from second DELAY on: one jump of about that size, the rest the same). TAIL: seconds from the last audio sent to the end."""
 import os, asyncio, re, subprocess, sys
 import numpy as np
 from aiosendspin.server import SendspinServer
@@ -9,7 +12,7 @@ from aiosendspin.noise.trust_store import InMemoryServerPairingStore
 from aiosendspin.noise.pairing import PairingAttempt
 from aiosendspin.models.types import PairMethod, PairingCodeFormat, AudioCodec
 import os; BIN = os.environ.get('BIN', 'sendspin-onkyo'); PPM = sys.argv[1]; OUT = sys.argv[2]; PORT = 18927; HOST = os.environ['TEST_HOST']; QEMU = os.environ.get('QEMU', 'qemu-arm')
-PARTS = [(int(r), int(s)) for r, s in (x.split(':') for x in sys.argv[3].split(','))]; V = '-v' if '-v' in sys.argv else ''
+PARTS = [(int(r), int(s)) for r, s in (x.split(':') for x in sys.argv[3].split(','))]; V = ' '.join(x for x in ('-v', '-s') if x in sys.argv); GROUP = int(os.environ.get('GROUP', 0)); DELAY = int(os.environ.get('DELAY', 0)); TAIL = float(os.environ.get('TAIL', 5.5)); EXPECT = os.environ.get('EXPECT', 'exact')
 R = f'''cd /tmp/avrshim-test/pkg; Q={QEMU}; rm -f /tmp/avrpcm.sock log*; mkdir -p state
 timeout 75 $Q -cpu arm926 -L root -E LD_PRELOAD=$PWD/avrshim.so -E FAKE= -E FAKE_PPM={PPM} -E FAKE_BUF={os.environ.get("BUF", "65536")} -E FAKE_BURST={os.environ.get("BURST", "80")} -E FAKE_LOG=$PWD/log -E LD_LIBRARY_PATH=/lib ./netapp $PWD/libavrsnd.so >shim.out 2>&1 &
 N=$!; python3 fakeiscp.py & I=$!; sleep 1; $Q -cpu arm926 ./{BIN} {V} -p -d $PWD/state -u ws://127.0.0.1:{PORT}/sendspin 2>&1 & C=$!
@@ -50,11 +53,11 @@ async def main():
         pcm = np.frombuffer(x.tobytes(), 'u1').reshape(-1, 4)[:, :3].tobytes()
         np.save(f'{OUT}/src{rate}.npy', (x << 8).astype('<i4'))
         for r in cl.roles_by_family('player'): r.set_preferred_format(AudioFormat(rate, 24, 2), AudioCodec.FLAC)
-        st = cl.group.start_stream(); role = cl.roles_by_family('player')[0]; loop.call_later(1, role.set_volume, 40); loop.call_later(2, role.set_mute, True); loop.call_later(3, role.set_mute, False); step = rate // 10 * 6
+        st = cl.group.start_stream(); DELAY and loop.call_later(DELAY, role.set_output_delay, 3); GROUP and loop.call_later(GROUP, cl.group.set_group_name, 'Party'); role = cl.roles_by_family('player')[0]; loop.call_later(1, role.set_volume, 40); loop.call_later(2, role.set_mute, True); loop.call_later(3, role.set_mute, False); step = rate // 10 * 6
         for i in range(0, len(pcm), step):
             st.prepare_audio(pcm[i:i+step], AudioFormat(rate, 24, 2)); await st.commit_audio(); await st.sleep_to_limit_buffer(4_000_000)
         loop.call_later(4, cl.group.group_role('metadata').set_metadata, Metadata(title='Jóga', artist='Björk', track_progress=0, track_duration=305000, playback_speed=1000))
-        await asyncio.sleep(5.5); st.stop(); print('volume after knob:', role.get_player_volume()); await asyncio.sleep(1)
+        await asyncio.sleep(TAIL); st.stop(); print('volume after knob:', role.get_player_volume()); await asyncio.sleep(1)
     await srv.close(); p.stdin.write(b'\n'); await p.stdin.drain(); await asyncio.wait_for(end.wait(), 10)
 asyncio.run(asyncio.wait_for(main(), 95))
 subprocess.run(['scp', '-q', HOST + ':/tmp/avrshim-test/pkg/log*', OUT], check=True)
@@ -64,7 +67,14 @@ for rate, _ in PARTS:
     if not len(at): print(rate, 'NOT FOUND'); bad = 1; continue
     a = at[0] - 2000; lead = 0
     while lead < 2000 and (a + lead < 0 or not (got[a+lead] == src[lead]).all()): lead += 1
-    g = got[a+lead:a+len(src)]; s = src[lead:lead+len(g)]; diff = np.flatnonzero((g != s).any(1))
-    ok = len(diff) == 0 and len(g) == len(src) - lead; bad += not ok
-    print('PASS' if ok else 'FAIL', rate, 'Hz: frames', len(src), 'missing at start', lead, 'compared', len(g), 'first difference', diff[:1])
+    # block by block, following the frames that were added or dropped
+    B = 256; d = a; same = total = 0; shifts = 0; first = None; lost = []
+    for b in range(lead, len(src) // 4608 * 4608 - B + 1, B): # the server does not send its last, incomplete FLAC frame
+        s = src[b:b+B]; total += 1
+        for e in sorted(range(d-1200, d+1201), key=lambda e: abs(e-d)) if not np.array_equal(got[b+d:b+d+B], s) else (d,):
+            if b+e >= 0 and b+e+B <= len(got) and got[b+e, 0] == s[0, 0] and np.array_equal(got[b+e:b+e+B], s): shifts += e != d; d = e; same += 1; break
+        else: first = b / rate if first is None else first; lost.append(b)
+    pct = 100 * same / total; ok = lead == 0 and {'exact': same == total and not shifts, 'group': first and first >= GROUP - 1 and shifts, 'corrected': shifts > 0, 'delay': shifts == 1 and abs(abs(d - a) - 3 * rate // 1000) < 2 * rate // 1000 and first >= DELAY - 1 and total - same <= 2}[EXPECT]; bad += not ok
+    print('PASS' if ok else 'FAIL', f'{rate} Hz, {EXPECT}: {pct:.2f} % of the music unchanged, moved {d - a:+d} frames in {shifts} steps, first change at', first)
+    if lost and not ok: print('FAIL blocks of', B, 'from', lost[:30], 'recorded', len(got) - a, 'of', len(src))
 print(open(f'{OUT}/log').read()); sys.exit(bad)
